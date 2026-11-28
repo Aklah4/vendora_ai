@@ -142,6 +142,28 @@ def test_user_email_normalization_and_case_insensitive_uniqueness(app):
         db.session.rollback()
 
 
+@pytest.mark.parametrize("raw_email", ["", "   "])
+def test_user_database_constraint_rejects_empty_or_whitespace_email(app, raw_email):
+    business = Business(name="Business", slug="business")
+    db.session.add(business)
+    db.session.flush()
+
+    with pytest.raises(IntegrityError):
+        db.session.execute(
+            insert(User).values(
+                id="empty-email-user",
+                business_id=business.id,
+                first_name="Raw",
+                last_name="Insert",
+                email=raw_email,
+                password_hash="test-hash",
+                role="staff",
+                status="active",
+                email_verified=False,
+            )
+        )
+
+
 @pytest.mark.parametrize("status", ["active", "inactive", "suspended"])
 def test_user_allowed_statuses_are_persisted(app, status):
     business = Business(name="Business", slug="business")

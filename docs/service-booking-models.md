@@ -41,6 +41,10 @@ Sunday `6`); multiple rows support split shifts. A closed business-hours row
 has null opening/closing times and takes precedence over that day's intervals.
 Staff schedule rows are independent of business hours; `is_available = false`
 marks a recurring unavailable interval for that staff member.
+The current schema requires each interval's start/opening time to be earlier
+than its end/closing time, so one interval cannot cross midnight. Do not treat
+an overnight interval as supported without an explicit schema and scheduling
+rules change.
 
 `availability_exceptions` represents a business-wide or staff-specific
 time-bounded exception. `is_available = false` blocks an interval; `true`
@@ -81,12 +85,14 @@ applied by this change.
 The database constraints do not validate recurring business hours, staff
 availability, notice windows, advance-booking limits, or exception precedence;
 the future booking service must check these inside the booking transaction.
-For unassigned appointments, the customer constraint still prevents the same
-known customer from double-booking. If unassigned bookings consume finite
-capacity, serialize availability-check-plus-insert on a lock keyed by the
-shared capacity pool and time slot (or a database advisory lock). A service
-row lock is suitable only when capacity is service-specific. If there is no
-finite capacity pool, no staff conflict exists to constrain.
+The staff exclusion constraint applies only when an appointment has an
+assigned staff member; it does not enforce capacity for unassigned-staff
+appointments. The future booking service must enforce any such finite capacity
+transactionally by serializing the capacity check and insert on a lock keyed
+by the shared capacity pool and time slot (or a database advisory lock). A
+service row lock is suitable only when capacity is service-specific. The
+customer exclusion constraint still prevents the same known customer from
+double-booking.
 
 No booking engine, API routes, messaging integrations, or calendar
 integrations are implemented here. SQLite tests verify model and ordinary

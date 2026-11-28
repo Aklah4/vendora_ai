@@ -21,7 +21,7 @@ class User(db.Model):
             name="ck_users_status",
         ),
         CheckConstraint(
-            "email = lower(trim(email))",
+            "length(trim(email)) > 0 AND email = lower(trim(email))",
             name="ck_users_email_normalized",
         ),
         Index("ix_users_business_role", "business_id", "role"),
