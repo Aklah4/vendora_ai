@@ -62,9 +62,15 @@ times and must be converted using the business timezone for each calendar date.
 
 PostgreSQL GiST exclusion constraints reject overlapping `pending` or
 `confirmed` appointments for the same business and assigned staff member.
-They compare half-open time ranges expanded by each appointment's snapshotted
-before/after buffers; adjacent appointments may share an endpoint. A second
-constraint rejects overlapping active appointments for the same known
+They compare half-open ranges over persisted `buffered_start_at` and
+`buffered_end_at` timestamps, expanded by each appointment's snapshotted
+before/after buffers; adjacent appointments may share an endpoint. The ORM
+calculates these values from UTC instants, and a PostgreSQL trigger recalculates
+them for every insert or update. Database check constraints enforce that the
+stored values match the appointment timestamps and buffer snapshots. This
+avoids non-immutable time-zone-dependent expressions in GiST index definitions
+and preserves elapsed-time buffer semantics across daylight-saving changes. A
+second constraint rejects overlapping active appointments for the same known
 customer. Cancelled, completed, no-show, and rescheduled history does not
 reserve a slot.
 
@@ -72,15 +78,20 @@ These exclusion constraints require PostgreSQL's `btree_gist` extension. The
 development bootstrap installs it for newly initialized databases. Existing
 Docker volumes do not rerun initialization scripts automatically.
 
-The initial Alembic migration must also run
+The initial PostgreSQL migration executes
 `op.execute("CREATE EXTENSION IF NOT EXISTS btree_gist")` before creating the
 appointment table and its exclusion constraints. The migration role needs
 permission to create the extension and `CREATE` privilege on the database; if a
 managed PostgreSQL service restricts extension creation, have its administrator
 provision the extension first. A downgrade should remove the appointment
 constraints and table as usual but should not drop `btree_gist`, since the
-extension may be shared by other schema objects. No migration is generated or
-applied by this change.
+extension may be shared by other schema objects.
+
+The initial migration creates the persisted buffered appointment timestamps,
+their database consistency constraints, the trigger that recalculates them on
+inserts and updates, and both GiST exclusion constraints. The trigger uses UTC
+elapsed-time arithmetic so appointment buffers remain correct across
+daylight-saving transitions.
 
 The database constraints do not validate recurring business hours, staff
 availability, notice windows, advance-booking limits, or exception precedence;

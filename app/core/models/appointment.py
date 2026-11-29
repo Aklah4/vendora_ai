@@ -11,7 +11,6 @@ from sqlalchemy import (
     column,
     event,
     func,
-    literal_column,
     text,
 )
 from sqlalchemy import (
@@ -32,10 +31,9 @@ APPOINTMENT_TRANSITIONS = {
     "rescheduled": frozenset(),
 }
 
-_MINUTE_INTERVAL = literal_column("INTERVAL '1 minute'")
 _BUFFERED_RANGE = func.tstzrange(
-    column("start_at") - column("buffer_before_minutes_snapshot") * _MINUTE_INTERVAL,
-    column("end_at") + column("buffer_after_minutes_snapshot") * _MINUTE_INTERVAL,
+    column("buffered_start_at"),
+    column("buffered_end_at"),
     "[)",
 )
 
@@ -127,6 +125,16 @@ class Appointment(db.Model):
             "end_at = start_at + duration_minutes_snapshot * INTERVAL '1 minute'",
             name="ck_appointments_duration_matches_time",
         ).ddl_if(dialect="postgresql"),
+        CheckConstraint(
+            "start_at - buffered_start_at = "
+            "buffer_before_minutes_snapshot * INTERVAL '1 minute'",
+            name="ck_appointments_buffer_before_consistent",
+        ).ddl_if(dialect="postgresql"),
+        CheckConstraint(
+            "buffered_end_at - end_at = "
+            "buffer_after_minutes_snapshot * INTERVAL '1 minute'",
+            name="ck_appointments_buffer_after_consistent",
+        ).ddl_if(dialect="postgresql"),
         Index(
             "ix_appointments_business_status_start",
             "business_id",
@@ -204,6 +212,8 @@ class Appointment(db.Model):
     staff_name_snapshot = db.Column(db.String(150), nullable=True)
     start_at = db.Column(db.DateTime(timezone=True), nullable=False)
     end_at = db.Column(db.DateTime(timezone=True), nullable=False)
+    buffered_start_at = db.Column(db.DateTime(timezone=True), nullable=False)
+    buffered_end_at = db.Column(db.DateTime(timezone=True), nullable=False)
     status = db.Column(db.String(20), nullable=False, default="pending")
     booking_source = db.Column(db.String(20), nullable=False, default="other")
     customer_notes = db.Column(db.Text, nullable=True)
@@ -335,6 +345,14 @@ class Appointment(db.Model):
             raise ValueError(f"{key} must be timezone-aware.")
         return value.astimezone(timezone.utc)
 
+    @validates("buffered_start_at", "buffered_end_at")
+    def prevent_manual_buffered_timestamp_changes(self, key, value):
+        if not getattr(self, "_setting_buffered_timestamps", False):
+            raise ValueError(
+                "Buffered appointment timestamps are calculated automatically."
+            )
+        return value
+
     @property
     def calculated_end_at(self):
         if self.start_at is None or self.duration_minutes_snapshot is None:
@@ -365,6 +383,41 @@ class Appointment(db.Model):
             f"<Appointment {self.appointment_number!r} "
             f"business_id={self.business_id!r} status={self.status!r}>"
         )
+
+
+@event.listens_for(Appointment, "before_insert")
+@event.listens_for(Appointment, "before_update")
+def maintain_buffered_timestamps(mapper, connection, appointment):
+    if appointment.start_at is None or appointment.end_at is None:
+        return
+
+    start_at = appointment.start_at
+    end_at = appointment.end_at
+    persisted = sa_inspect(appointment).persistent
+    if not isinstance(start_at, datetime) or not isinstance(end_at, datetime):
+        raise TypeError("Appointment timestamps must be datetime values.")
+    if start_at.utcoffset() is None or end_at.utcoffset() is None:
+        if not persisted:
+            raise ValueError("Appointment timestamps must be timezone-aware.")
+        # SQLite drops timezone metadata; ORM writes have already normalized to UTC.
+        start_at = start_at.replace(tzinfo=timezone.utc)
+        end_at = end_at.replace(tzinfo=timezone.utc)
+
+    before_minutes = appointment.buffer_before_minutes_snapshot
+    after_minutes = appointment.buffer_after_minutes_snapshot
+    before_minutes = 0 if before_minutes is None else before_minutes
+    after_minutes = 0 if after_minutes is None else after_minutes
+
+    appointment._setting_buffered_timestamps = True
+    try:
+        appointment.buffered_start_at = start_at.astimezone(timezone.utc) - timedelta(
+            minutes=before_minutes
+        )
+        appointment.buffered_end_at = end_at.astimezone(timezone.utc) + timedelta(
+            minutes=after_minutes
+        )
+    finally:
+        appointment._setting_buffered_timestamps = False
 
 
 class AppointmentHistoryDeletionError(RuntimeError):

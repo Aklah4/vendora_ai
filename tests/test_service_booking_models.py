@@ -1,5 +1,6 @@
 from datetime import date, datetime, time, timedelta, timezone
 from decimal import Decimal
+from zoneinfo import ZoneInfo
 
 import pytest
 from sqlalchemy import delete, insert
@@ -98,6 +99,12 @@ def make_staff(business, *, first_name="Sam", user_id=None):
         first_name=first_name,
         last_name="Provider",
     )
+
+
+def as_utc(value):
+    if value.utcoffset() is None:
+        return value.replace(tzinfo=timezone.utc)
+    return value.astimezone(timezone.utc)
 
 
 def test_service_creation_defaults_currency_and_validates_duration_price(app):
@@ -323,6 +330,8 @@ def test_appointment_snapshots_transitions_and_retention(app):
     assert appointment.duration_minutes_snapshot == 60
     assert appointment.currency == "CAD"
     assert appointment.staff_name_snapshot == "Sam Provider"
+    assert as_utc(appointment.buffered_start_at) == start
+    assert as_utc(appointment.buffered_end_at) == start + timedelta(minutes=60)
 
     service.name = "Updated service"
     service.price = Decimal("90.00")
@@ -341,6 +350,8 @@ def test_appointment_snapshots_transitions_and_retention(app):
     appointment.start_at = datetime(2026, 1, 6, 15, tzinfo=timezone.utc)
     appointment.end_at = datetime(2026, 1, 6, 16, tzinfo=timezone.utc)
     db.session.commit()
+    assert as_utc(appointment.buffered_start_at) == as_utc(appointment.start_at)
+    assert as_utc(appointment.buffered_end_at) == as_utc(appointment.end_at)
     assert appointment.service_name_snapshot == "Consultation"
     assert appointment.service_price_snapshot == Decimal("45.00")
     assert appointment.duration_minutes_snapshot == 60
@@ -435,6 +446,61 @@ def test_persisted_appointment_service_cannot_be_changed(app):
     assert new_appointment.currency == "CAD"
 
 
+@pytest.mark.parametrize(
+    ("local_start", "expected_start_utc"),
+    [
+        (
+            datetime(2026, 11, 1, 1, 30, tzinfo=ZoneInfo("America/New_York"), fold=1),
+            datetime(2026, 11, 1, 6, 30, tzinfo=timezone.utc),
+        ),
+        (
+            datetime(2026, 3, 8, 1, 30, tzinfo=ZoneInfo("America/New_York")),
+            datetime(2026, 3, 8, 6, 30, tzinfo=timezone.utc),
+        ),
+    ],
+)
+def test_appointment_buffers_use_utc_elapsed_time_across_dst(
+    app, local_start, expected_start_utc
+):
+    business = make_business("Toronto Studio", "toronto-studio")
+    service = make_service(business, requires_staff=False)
+    service.buffer_before_minutes = 30
+    service.buffer_after_minutes = 45
+    start_utc = local_start.astimezone(timezone.utc)
+    appointment = Appointment(
+        business=business,
+        service=service,
+        appointment_number="APT-DST",
+        customer_name_snapshot="Guest Client",
+        start_at=local_start,
+        end_at=start_utc + timedelta(minutes=60),
+        booking_source="dashboard",
+    )
+    db.session.add(appointment)
+    db.session.commit()
+
+    assert as_utc(appointment.start_at) == expected_start_utc
+    assert as_utc(appointment.buffered_start_at) == expected_start_utc - timedelta(
+        minutes=30
+    )
+    assert as_utc(appointment.buffered_end_at) == expected_start_utc + timedelta(
+        minutes=105
+    )
+
+    with pytest.raises(ValueError, match="calculated automatically"):
+        appointment.buffered_start_at = expected_start_utc
+
+    appointment.start_at = expected_start_utc + timedelta(days=1)
+    appointment.end_at = expected_start_utc + timedelta(days=1, minutes=60)
+    db.session.commit()
+    assert as_utc(appointment.buffered_start_at) == as_utc(
+        appointment.start_at
+    ) - timedelta(minutes=30)
+    assert as_utc(appointment.buffered_end_at) == as_utc(
+        appointment.end_at
+    ) + timedelta(minutes=45)
+
+
 def test_tenant_select_and_staff_assignment_constraints(app):
     business_a = make_business("Studio A", "studio-a")
     business_b = make_business("Studio B", "studio-b")
@@ -509,5 +575,7 @@ def test_postgresql_appointment_constraints_compile_for_overlap_and_buffers():
     assert "EXCLUDE USING gist" in ddl
     assert "ex_appointments_staff_no_overlap" in ddl
     assert "ex_appointments_customer_no_overlap" in ddl
+    assert "tstzrange(buffered_start_at, buffered_end_at, '[)')" in ddl
+    assert "tstzrange(start_at -" not in ddl
     assert "INTERVAL '1 minute'" in ddl
     assert "ck_appointments_duration_matches_time" in ddl

@@ -605,6 +605,8 @@ def upgrade():
         sa.Column("staff_name_snapshot", sa.String(length=150), nullable=True),
         sa.Column("start_at", sa.DateTime(timezone=True), nullable=False),
         sa.Column("end_at", sa.DateTime(timezone=True), nullable=False),
+        sa.Column("buffered_start_at", sa.DateTime(timezone=True), nullable=False),
+        sa.Column("buffered_end_at", sa.DateTime(timezone=True), nullable=False),
         sa.Column("status", sa.String(length=20), nullable=False),
         sa.Column("booking_source", sa.String(length=20), nullable=False),
         sa.Column("customer_notes", sa.Text(), nullable=True),
@@ -619,9 +621,7 @@ def upgrade():
             (sa.column("business_id"), "="),
             (sa.column("customer_id"), "="),
             (
-                sa.text(
-                    "tstzrange(start_at - buffer_before_minutes_snapshot * INTERVAL '1 minute', end_at + buffer_after_minutes_snapshot * INTERVAL '1 minute', '[)')"
-                ),
+                sa.text("tstzrange(buffered_start_at, buffered_end_at, '[)')"),
                 "&&",
             ),
             where=sa.text(
@@ -634,9 +634,7 @@ def upgrade():
             (sa.column("business_id"), "="),
             (sa.column("staff_id"), "="),
             (
-                sa.text(
-                    "tstzrange(start_at - buffer_before_minutes_snapshot * INTERVAL '1 minute', end_at + buffer_after_minutes_snapshot * INTERVAL '1 minute', '[)')"
-                ),
+                sa.text("tstzrange(buffered_start_at, buffered_end_at, '[)')"),
                 "&&",
             ),
             where=sa.text(
@@ -652,6 +650,16 @@ def upgrade():
         sa.CheckConstraint(
             "end_at = start_at + duration_minutes_snapshot * INTERVAL '1 minute'",
             name="ck_appointments_duration_matches_time",
+        ),
+        sa.CheckConstraint(
+            "start_at - buffered_start_at = "
+            "buffer_before_minutes_snapshot * INTERVAL '1 minute'",
+            name="ck_appointments_buffer_before_consistent",
+        ),
+        sa.CheckConstraint(
+            "buffered_end_at - end_at = "
+            "buffer_after_minutes_snapshot * INTERVAL '1 minute'",
+            name="ck_appointments_buffer_after_consistent",
         ),
         sa.CheckConstraint(
             "status IN ('pending', 'confirmed', 'completed', 'cancelled', 'no_show', 'rescheduled')",
@@ -711,6 +719,40 @@ def upgrade():
             "business_id", "appointment_number", name="uq_appointments_business_number"
         ),
         sa.UniqueConstraint("business_id", "id", name="uq_appointments_business_id"),
+    )
+    op.execute(
+        """
+        CREATE FUNCTION vendora_set_appointment_buffered_timestamps()
+        RETURNS trigger
+        LANGUAGE plpgsql
+        AS $$
+        BEGIN
+            NEW.buffered_start_at := pg_catalog.timezone(
+                'UTC',
+                pg_catalog.timezone('UTC', NEW.start_at)
+                    - pg_catalog.make_interval(
+                        mins => NEW.buffer_before_minutes_snapshot
+                    )
+            );
+            NEW.buffered_end_at := pg_catalog.timezone(
+                'UTC',
+                pg_catalog.timezone('UTC', NEW.end_at)
+                    + pg_catalog.make_interval(
+                        mins => NEW.buffer_after_minutes_snapshot
+                    )
+            );
+            RETURN NEW;
+        END;
+        $$
+        """
+    )
+    op.execute(
+        """
+        CREATE TRIGGER trg_appointments_set_buffered_timestamps
+        BEFORE INSERT OR UPDATE ON appointments
+        FOR EACH ROW
+        EXECUTE FUNCTION vendora_set_appointment_buffered_timestamps()
+        """
     )
     op.create_table(
         "order_items",
@@ -981,6 +1023,7 @@ def upgrade():
 def downgrade():
     op.drop_table("order_items")
     op.drop_table("appointments")
+    op.execute("DROP FUNCTION vendora_set_appointment_buffered_timestamps()")
     op.drop_table("staff_services")
     op.drop_table("staff_availability")
     op.drop_table("orders")
