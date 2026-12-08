@@ -1,6 +1,6 @@
 import uuid
 from contextlib import nullcontext
-from datetime import datetime, timedelta, timezone
+from datetime import datetime, timedelta, UTC
 from decimal import Decimal
 
 from sqlalchemy import (
@@ -225,13 +225,13 @@ class Appointment(db.Model):
     created_at = db.Column(
         db.DateTime(timezone=True),
         nullable=False,
-        default=lambda: datetime.now(timezone.utc),
+        default=lambda: datetime.now(UTC),
     )
     updated_at = db.Column(
         db.DateTime(timezone=True),
         nullable=False,
-        default=lambda: datetime.now(timezone.utc),
-        onupdate=lambda: datetime.now(timezone.utc),
+        default=lambda: datetime.now(UTC),
+        onupdate=lambda: datetime.now(UTC),
     )
 
     business = db.relationship("Business", back_populates="appointments")
@@ -343,7 +343,7 @@ class Appointment(db.Model):
             return None
         if not isinstance(value, datetime) or value.utcoffset() is None:
             raise ValueError(f"{key} must be timezone-aware.")
-        return value.astimezone(timezone.utc)
+        return value.astimezone(UTC)
 
     @validates("buffered_start_at", "buffered_end_at")
     def prevent_manual_buffered_timestamp_changes(self, key, value):
@@ -366,10 +366,10 @@ class Appointment(db.Model):
                 f"Cannot transition appointment from {current_status!r} "
                 f"to {new_status!r}."
             )
-        timestamp = at or datetime.now(timezone.utc)
+        timestamp = at or datetime.now(UTC)
         if not isinstance(timestamp, datetime) or timestamp.utcoffset() is None:
             raise ValueError("Transition timestamps must be timezone-aware.")
-        timestamp = timestamp.astimezone(timezone.utc)
+        timestamp = timestamp.astimezone(UTC)
         if new_status == "confirmed":
             self.confirmed_at = timestamp
         elif new_status == "completed":
@@ -400,8 +400,8 @@ def maintain_buffered_timestamps(mapper, connection, appointment):
         if not persisted:
             raise ValueError("Appointment timestamps must be timezone-aware.")
         # SQLite drops timezone metadata; ORM writes have already normalized to UTC.
-        start_at = start_at.replace(tzinfo=timezone.utc)
-        end_at = end_at.replace(tzinfo=timezone.utc)
+        start_at = start_at.replace(tzinfo=UTC)
+        end_at = end_at.replace(tzinfo=UTC)
 
     before_minutes = appointment.buffer_before_minutes_snapshot
     after_minutes = appointment.buffer_after_minutes_snapshot
@@ -410,10 +410,10 @@ def maintain_buffered_timestamps(mapper, connection, appointment):
 
     appointment._setting_buffered_timestamps = True
     try:
-        appointment.buffered_start_at = start_at.astimezone(timezone.utc) - timedelta(
+        appointment.buffered_start_at = start_at.astimezone(UTC) - timedelta(
             minutes=before_minutes
         )
-        appointment.buffered_end_at = end_at.astimezone(timezone.utc) + timedelta(
+        appointment.buffered_end_at = end_at.astimezone(UTC) + timedelta(
             minutes=after_minutes
         )
     finally:
