@@ -1,7 +1,7 @@
 import uuid
-from datetime import datetime, timezone
+from datetime import datetime, UTC
 
-from sqlalchemy import CheckConstraint, Index, UniqueConstraint
+from sqlalchemy import CheckConstraint, Index, UniqueConstraint, text
 from sqlalchemy.orm import validates
 
 from app.extensions import bcrypt, db
@@ -10,7 +10,7 @@ from app.extensions import bcrypt, db
 class User(db.Model):
     __tablename__ = "users"
     __table_args__ = (
-        UniqueConstraint("business_id", "email", name="uq_users_business_email"),
+        UniqueConstraint("email", name="uq_users_email"),
         UniqueConstraint("business_id", "id", name="uq_users_business_id"),
         CheckConstraint(
             "role IN ('owner', 'admin', 'staff')",
@@ -19,6 +19,10 @@ class User(db.Model):
         CheckConstraint(
             "status IN ('active', 'inactive', 'suspended')",
             name="ck_users_status",
+        ),
+        CheckConstraint(
+            "token_version >= 0",
+            name="ck_users_token_version_nonnegative",
         ),
         CheckConstraint(
             "length(trim(email)) > 0 AND email = lower(trim(email))",
@@ -40,18 +44,24 @@ class User(db.Model):
     password_hash = db.Column(db.String(255), nullable=False)
     role = db.Column(db.String(20), nullable=False, default="staff")
     status = db.Column(db.String(20), nullable=False, default="active")
+    token_version = db.Column(
+        db.Integer,
+        nullable=False,
+        default=0,
+        server_default=text("0"),
+    )
     email_verified = db.Column(db.Boolean, nullable=False, default=False)
     last_login_at = db.Column(db.DateTime(timezone=True), nullable=True)
     created_at = db.Column(
         db.DateTime(timezone=True),
         nullable=False,
-        default=lambda: datetime.now(timezone.utc),
+        default=lambda: datetime.now(UTC),
     )
     updated_at = db.Column(
         db.DateTime(timezone=True),
         nullable=False,
-        default=lambda: datetime.now(timezone.utc),
-        onupdate=lambda: datetime.now(timezone.utc),
+        default=lambda: datetime.now(UTC),
+        onupdate=lambda: datetime.now(UTC),
     )
 
     business = db.relationship("Business", back_populates="users")

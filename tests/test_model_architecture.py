@@ -1,7 +1,7 @@
 from decimal import Decimal
 
 import pytest
-from sqlalchemy import delete, insert
+from sqlalchemy import UniqueConstraint, delete, insert
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import make_transient_to_detached
 
@@ -111,6 +111,54 @@ def test_tenant_select_rejects_inactive_users(app, status):
         )
 
 
+def test_tenant_select_checks_current_business_status_and_role(app):
+    business = Business(name="Business", slug="business")
+    user = make_user(business, "owner@example.com")
+    db.session.add(user)
+    db.session.commit()
+
+    with pytest.raises(TenantAccessDenied):
+        tenant_select(
+            Product,
+            authenticated_user_id=user.id,
+            business_id=business.id,
+            required_roles={"admin"},
+        )
+
+    user.role = "staff"
+    db.session.commit()
+    with pytest.raises(TenantAccessDenied):
+        tenant_select(
+            Product,
+            authenticated_user_id=user.id,
+            business_id=business.id,
+            required_roles={"owner"},
+        )
+
+    business.status = "inactive"
+    db.session.commit()
+    with pytest.raises(TenantAccessDenied):
+        tenant_select(
+            Product,
+            authenticated_user_id=user.id,
+            business_id=business.id,
+        )
+
+
+def test_user_token_version_defaults_to_zero_and_rejects_negative_values(app):
+    business = Business(name="Business", slug="business")
+    user = make_user(business, "owner@example.com")
+    db.session.add(user)
+    db.session.commit()
+
+    assert user.token_version == 0
+
+    user.token_version = -1
+    with pytest.raises(IntegrityError):
+        db.session.commit()
+    db.session.rollback()
+
+
 def test_user_email_normalization_and_case_insensitive_uniqueness(app):
     business = Business(name="Business", slug="business")
     user = make_user(business, "  Owner@Example.COM  ")
@@ -118,11 +166,20 @@ def test_user_email_normalization_and_case_insensitive_uniqueness(app):
     db.session.add(user)
     db.session.commit()
 
-    duplicate = make_user(business, "OWNER@example.com")
+    another_business = Business(name="Another Business", slug="another-business")
+    duplicate = make_user(another_business, "OWNER@example.com")
     db.session.add(duplicate)
     with pytest.raises(IntegrityError):
         db.session.flush()
     db.session.rollback()
+
+    email_constraints = {
+        constraint.name
+        for constraint in User.__table__.constraints
+        if isinstance(constraint, UniqueConstraint)
+    }
+    assert "uq_users_email" in email_constraints
+    assert "uq_users_business_email" not in email_constraints
 
     for raw_email in ("OWNER@EXAMPLE.COM", " owner@example.com "):
         with pytest.raises(IntegrityError):
