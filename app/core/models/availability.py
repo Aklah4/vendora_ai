@@ -1,5 +1,5 @@
 import uuid
-from datetime import date, datetime, time, timezone
+from datetime import date, datetime, time, UTC
 from zoneinfo import ZoneInfo
 
 from sqlalchemy import (
@@ -17,7 +17,7 @@ from app.extensions import db
 def _as_utc(value):
     if not isinstance(value, datetime) or value.utcoffset() is None:
         raise ValueError("Availability exception timestamps must be timezone-aware.")
-    return value.astimezone(timezone.utc)
+    return value.astimezone(UTC)
 
 
 def local_schedule_datetime_to_utc(business, local_date, wall_time, *, fold=0):
@@ -32,7 +32,7 @@ def local_schedule_datetime_to_utc(business, local_date, wall_time, *, fold=0):
     zone = ZoneInfo(business.timezone)
     naive_local = datetime.combine(local_date, wall_time)
     local = naive_local.replace(tzinfo=zone, fold=fold)
-    utc_value = local.astimezone(timezone.utc)
+    utc_value = local.astimezone(UTC)
     round_trip = utc_value.astimezone(zone).replace(tzinfo=None)
     if round_trip != naive_local:
         raise ValueError("The local time does not exist due to a timezone change.")
@@ -84,13 +84,13 @@ class BusinessHours(db.Model):
     created_at = db.Column(
         db.DateTime(timezone=True),
         nullable=False,
-        default=lambda: datetime.now(timezone.utc),
+        default=lambda: datetime.now(UTC),
     )
     updated_at = db.Column(
         db.DateTime(timezone=True),
         nullable=False,
-        default=lambda: datetime.now(timezone.utc),
-        onupdate=lambda: datetime.now(timezone.utc),
+        default=lambda: datetime.now(UTC),
+        onupdate=lambda: datetime.now(UTC),
     )
 
     business = db.relationship("Business", back_populates="business_hours")
@@ -145,13 +145,13 @@ class StaffAvailability(db.Model):
     created_at = db.Column(
         db.DateTime(timezone=True),
         nullable=False,
-        default=lambda: datetime.now(timezone.utc),
+        default=lambda: datetime.now(UTC),
     )
     updated_at = db.Column(
         db.DateTime(timezone=True),
         nullable=False,
-        default=lambda: datetime.now(timezone.utc),
-        onupdate=lambda: datetime.now(timezone.utc),
+        default=lambda: datetime.now(UTC),
+        onupdate=lambda: datetime.now(UTC),
     )
 
     business = db.relationship(
@@ -224,13 +224,13 @@ class AvailabilityException(db.Model):
     created_at = db.Column(
         db.DateTime(timezone=True),
         nullable=False,
-        default=lambda: datetime.now(timezone.utc),
+        default=lambda: datetime.now(UTC),
     )
     updated_at = db.Column(
         db.DateTime(timezone=True),
         nullable=False,
-        default=lambda: datetime.now(timezone.utc),
-        onupdate=lambda: datetime.now(timezone.utc),
+        default=lambda: datetime.now(UTC),
+        onupdate=lambda: datetime.now(UTC),
     )
 
     business = db.relationship(

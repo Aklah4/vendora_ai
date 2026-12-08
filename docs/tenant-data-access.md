@@ -9,8 +9,11 @@ a client-supplied user ID as the authenticated identity.
 Every query for a business-owned model must go through
 `app.core.services.tenant_queries.tenant_select`. Pass the requested
 `business_id`; the helper loads the authenticated user's active membership,
-rejects inactive users and cross-business requests, and returns a SELECT
-filtered by that business. Execute it with `db.session.scalars(statement)`.
+rejects inactive users, inactive businesses, and cross-business requests, and
+returns a SELECT filtered by that business. When an operation is role-restricted,
+pass `required_roles`; the helper checks the user's current database role rather
+than a role claim copied into a JWT. Execute the result with
+`db.session.scalars(statement)`.
 Do not use unscoped `Model.query`, `db.session.get`, or direct SELECT statements
 for business-owned records in API handlers. Apply the same rule to related
 queries and subqueries.

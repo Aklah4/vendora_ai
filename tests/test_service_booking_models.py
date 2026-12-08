@@ -1,4 +1,4 @@
-from datetime import date, datetime, time, timedelta, timezone
+from datetime import date, datetime, time, timedelta, timezone, UTC
 from decimal import Decimal
 from zoneinfo import ZoneInfo
 
@@ -103,8 +103,8 @@ def make_staff(business, *, first_name="Sam", user_id=None):
 
 def as_utc(value):
     if value.utcoffset() is None:
-        return value.replace(tzinfo=timezone.utc)
-    return value.astimezone(timezone.utc)
+        return value.replace(tzinfo=UTC)
+    return value.astimezone(UTC)
 
 
 def test_service_creation_defaults_currency_and_validates_duration_price(app):
@@ -268,7 +268,7 @@ def test_availability_exceptions_use_utc_and_business_timezone_conversion(app):
         is_available=False,
     )
     db.session.add(exception)
-    assert exception.starts_at == datetime(2026, 1, 5, 14, tzinfo=timezone.utc)
+    assert exception.starts_at == datetime(2026, 1, 5, 14, tzinfo=UTC)
     db.session.commit()
 
     local_open = local_schedule_datetime_to_utc(
@@ -276,7 +276,7 @@ def test_availability_exceptions_use_utc_and_business_timezone_conversion(app):
         date(2026, 1, 5),
         time(9),
     )
-    assert local_open == datetime(2026, 1, 5, 14, tzinfo=timezone.utc)
+    assert local_open == datetime(2026, 1, 5, 14, tzinfo=UTC)
     first_ambiguous_time = local_schedule_datetime_to_utc(
         business,
         date(2026, 11, 1),
@@ -310,7 +310,7 @@ def test_appointment_snapshots_transitions_and_retention(app):
         phone="555-0100",
     )
     staff.services.append(service)
-    start = datetime(2026, 1, 5, 15, tzinfo=timezone.utc)
+    start = datetime(2026, 1, 5, 15, tzinfo=UTC)
     appointment = Appointment(
         business=business,
         service=service,
@@ -347,8 +347,8 @@ def test_appointment_snapshots_transitions_and_retention(app):
     assert appointment.customer_name_snapshot == "Taylor Client"
     assert appointment.staff_name_snapshot == "Sam Provider"
 
-    appointment.start_at = datetime(2026, 1, 6, 15, tzinfo=timezone.utc)
-    appointment.end_at = datetime(2026, 1, 6, 16, tzinfo=timezone.utc)
+    appointment.start_at = datetime(2026, 1, 6, 15, tzinfo=UTC)
+    appointment.end_at = datetime(2026, 1, 6, 16, tzinfo=UTC)
     db.session.commit()
     assert as_utc(appointment.buffered_start_at) == as_utc(appointment.start_at)
     assert as_utc(appointment.buffered_end_at) == as_utc(appointment.end_at)
@@ -357,7 +357,7 @@ def test_appointment_snapshots_transitions_and_retention(app):
     assert appointment.duration_minutes_snapshot == 60
     assert appointment.currency == "CAD"
 
-    transition_time = datetime(2026, 1, 1, tzinfo=timezone.utc)
+    transition_time = datetime(2026, 1, 1, tzinfo=UTC)
     appointment.transition_to("confirmed", at=transition_time)
     appointment.transition_to("completed", at=transition_time + timedelta(days=1))
     assert appointment.confirmed_at == transition_time
@@ -386,7 +386,7 @@ def test_persisted_appointment_service_cannot_be_changed(app):
         name="Follow-up consultation",
         requires_staff=False,
     )
-    start = datetime(2026, 3, 1, 15, tzinfo=timezone.utc)
+    start = datetime(2026, 3, 1, 15, tzinfo=UTC)
     appointment = Appointment(
         business=business,
         service=original_service,
@@ -451,11 +451,11 @@ def test_persisted_appointment_service_cannot_be_changed(app):
     [
         (
             datetime(2026, 11, 1, 1, 30, tzinfo=ZoneInfo("America/New_York"), fold=1),
-            datetime(2026, 11, 1, 6, 30, tzinfo=timezone.utc),
+            datetime(2026, 11, 1, 6, 30, tzinfo=UTC),
         ),
         (
             datetime(2026, 3, 8, 1, 30, tzinfo=ZoneInfo("America/New_York")),
-            datetime(2026, 3, 8, 6, 30, tzinfo=timezone.utc),
+            datetime(2026, 3, 8, 6, 30, tzinfo=UTC),
         ),
     ],
 )
@@ -466,7 +466,7 @@ def test_appointment_buffers_use_utc_elapsed_time_across_dst(
     service = make_service(business, requires_staff=False)
     service.buffer_before_minutes = 30
     service.buffer_after_minutes = 45
-    start_utc = local_start.astimezone(timezone.utc)
+    start_utc = local_start.astimezone(UTC)
     appointment = Appointment(
         business=business,
         service=service,
@@ -541,8 +541,8 @@ def test_tenant_select_and_staff_assignment_constraints(app):
         service=service_a,
         customer=customer_b,
         appointment_number="APT-CROSS-TENANT",
-        start_at=datetime(2026, 2, 1, 13, tzinfo=timezone.utc),
-        end_at=datetime(2026, 2, 1, 14, tzinfo=timezone.utc),
+        start_at=datetime(2026, 2, 1, 13, tzinfo=UTC),
+        end_at=datetime(2026, 2, 1, 14, tzinfo=UTC),
         booking_source="dashboard",
     )
     db.session.add(cross_tenant_appointment)
@@ -556,8 +556,8 @@ def test_tenant_select_and_staff_assignment_constraints(app):
         staff=staff_a,
         appointment_number="APT-BAD-ASSIGNMENT",
         customer_name_snapshot="Guest",
-        start_at=datetime(2026, 2, 1, 15, tzinfo=timezone.utc),
-        end_at=datetime(2026, 2, 1, 16, tzinfo=timezone.utc),
+        start_at=datetime(2026, 2, 1, 15, tzinfo=UTC),
+        end_at=datetime(2026, 2, 1, 16, tzinfo=UTC),
         booking_source="dashboard",
     )
     db.session.add(appointment)
