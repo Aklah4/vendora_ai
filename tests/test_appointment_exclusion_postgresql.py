@@ -1,51 +1,32 @@
-import os
 import uuid
 from datetime import UTC, datetime, timedelta
 from decimal import Decimal
 
 import pytest
 from sqlalchemy import text
-from sqlalchemy.engine import make_url
 from sqlalchemy.exc import IntegrityError
 
 from app import create_app
 from app.core.models import Appointment, Business, Customer, Service, Staff
 from app.extensions import db
 
+pytestmark = pytest.mark.postgresql
+
 
 class PostgreSQLTestConfig:
+    APP_ENV = "testing"
     TESTING = True
     SECRET_KEY = "postgres-test-secret"
     JWT_SECRET_KEY = "postgres-test-jwt-secret"
+    REDIS_URL = None
     RATELIMIT_STORAGE_URI = "memory://"
     SQLALCHEMY_TRACK_MODIFICATIONS = False
     CORS_ORIGINS = ()
 
 
 @pytest.fixture
-def postgres_session():
-    database_url = os.environ.get("VENDORA_TEST_POSTGRESQL_URL")
-    if not database_url:
-        pytest.skip(
-            "Set VENDORA_TEST_POSTGRESQL_URL to run PostgreSQL integration tests."
-        )
-
-    url = make_url(database_url)
-    if url.drivername not in {"postgresql", "postgresql+psycopg2"}:
-        pytest.fail("PostgreSQL integration tests require a PostgreSQL connection URL.")
-    if url.host not in {"localhost", "127.0.0.1", "::1"}:
-        pytest.fail("PostgreSQL integration tests are restricted to a local database.")
-    if url.port != 5433 or url.query:
-        pytest.fail(
-            "PostgreSQL integration tests require the local Docker PostgreSQL port "
-            "without URL query overrides."
-        )
-    if url.database != "vendora_migration_test":
-        pytest.fail(
-            "PostgreSQL integration tests are restricted to the explicitly "
-            "approved vendora_migration_test database."
-        )
-
+def postgres_session(postgresql_test_url):
+    database_url = postgresql_test_url
     PostgreSQLTestConfig.SQLALCHEMY_DATABASE_URI = database_url
     app = create_app(PostgreSQLTestConfig)
     with app.app_context():
@@ -60,17 +41,16 @@ def postgres_session():
             ).one()
             if not version.startswith("PostgreSQL 16"):
                 pytest.fail("PostgreSQL integration tests require PostgreSQL 16.")
-            if database != "vendora_migration_test" or schema != "public":
+            if database != "vendora_ci_test" or schema != "public":
                 pytest.fail(
-                    "PostgreSQL integration tests require "
-                    "vendora_migration_test.public."
+                    "PostgreSQL integration tests require vendora_ci_test.public."
                 )
             revision = connection.execute(
                 text("SELECT version_num FROM alembic_version")
             ).scalar_one()
-            if revision != "6c6cb8359cb6":
+            if revision != "91e8e5c4d2a7":
                 pytest.fail(
-                    "Apply the initial Vendora migration before integration tests."
+                    "Apply the current Vendora migrations before integration tests."
                 )
 
             connection.rollback()
