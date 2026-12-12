@@ -5,11 +5,57 @@
 API endpoints must authenticate first, use the authenticated user ID from the
 verified token, and query business-owned records through
 `app.core.services.tenant_queries.tenant_select`. The helper requires a
-`business_id`, verifies that the user is active and belongs to it, and returns a
-tenant-filtered SELECT. Never accept a client-supplied user ID as identity.
-Composite foreign keys protect cross-business references but do not protect
-reads. PostgreSQL row-level security is a future defense-in-depth option and is
-not enabled.
+database-derived `BusinessContext` (or an authenticated user ID and a requested
+business ID that it verifies against the database) and returns a tenant-filtered
+SELECT. Current database membership and role take precedence over JWT business
+or role claims. Record lookups must filter by both record ID and authenticated
+business ID. Never accept a client-supplied user ID or business ID as proof of
+identity or membership. Composite foreign keys protect cross-business
+references but do not protect reads. PostgreSQL row-level security is a future
+defense-in-depth option and is not enabled.
+
+## Location access and assignments
+
+Business capabilities are keyed by `(business_id, capability_key)` and use the
+`pending`, `enabled`, and `disabled` states. Disabling a capability changes
+availability only; catalog and historical records remain intact.
+The model layer currently stores these states but does not enforce them. Future
+product operations must verify the same business's `products` capability is
+`enabled`; future service operations must verify its `services` capability is
+`enabled`. `pending` and `disabled` do not authorize capability-dependent
+operations. Implement this check in the future service/API layer without
+deleting existing catalog or historical records when a capability is disabled.
+
+`BusinessCapability.updated_by_user_id` is a same-business user reference with
+restrictive deletion behavior. Business erasure must account for this reference
+and preserve required attribution before removing the updater or capability
+record; see the controlled sequence in the tenant data-access guidance.
+
+`UserLocationAccess` grants location-scoped application access to staff users.
+The Stage 1 permission map gives owners all permissions. Administrators may
+read business and capability information, read all active locations, manage
+locations, and manage location-access grants, but may not edit the business
+profile or capabilities. Staff may only read assigned location data when they
+have an active `UserLocationAccess` row. Inactive locations are not accessible.
+`StaffLocation` is separate: it identifies where a staff profile may provide
+services. Neither association creates or implies the other. Deactivate these
+assignments rather than deleting them when retaining history matters.
+Location-access grants and revocations are recorded in the append-only
+`location_access_events` table with actor, subject, location, business, action,
+and timestamp. The access-row change and audit event are written in one
+transaction; callers commit the transaction. The migration refuses downgrade
+while audit events exist.
+Location deactivation preserves access rows, staff assignments, and appointment
+history; it clears the default flag if needed.
+Business Management API location creation and updates validate IANA timezone
+identifiers. The database only requires a non-null value, so legacy records and
+other writers must be validated before location-aware scheduling uses them.
+
+All location associations include `business_id` and use composite foreign keys
+to the referenced user/staff and location. An appointment's optional location
+reference uses the same-business composite key; existing appointments may
+remain locationless. The future booking service must verify an active
+`StaffLocation` assignment when creating a new appointment at a location.
 
 ## Financial records
 

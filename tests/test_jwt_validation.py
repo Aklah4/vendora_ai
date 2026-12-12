@@ -2,7 +2,7 @@ import time
 import uuid
 
 import pytest
-from flask import jsonify, request
+from flask import g, jsonify, request
 from flask_jwt_extended import (
     create_access_token,
     create_refresh_token,
@@ -12,6 +12,8 @@ from flask_jwt_extended import (
 from redis.exceptions import ConnectionError as RedisConnectionError
 
 from app import create_app
+from app.api.decorators import require_business_permission
+from app.core.services.authorization import BUSINESS_MANAGE, BUSINESS_READ
 from app.core.models import Business, User
 from app.core.services import jwt_validation, tenant_queries
 from app.core.services.authentication import AuthenticationPersistenceError
@@ -80,6 +82,19 @@ def app():
             authenticated_user_id=get_jwt_identity(),
             business_id=request.args["business_id"],
         )
+        return jsonify(status="ok")
+
+    @app.get("/jwt-business-protected")
+    @require_business_permission(BUSINESS_READ)
+    def business_protected_resource():
+        return jsonify(
+            business_id=g.business_context.business_id,
+            role=g.business_context.role,
+        )
+
+    @app.get("/jwt-business-manage-protected")
+    @require_business_permission(BUSINESS_MANAGE)
+    def business_manage_protected_resource():
         return jsonify(status="ok")
 
     with app.app_context():
@@ -153,6 +168,41 @@ def test_current_database_version_status_and_stale_claims(client, app):
 
     assert response.status_code == 401
     assert response.get_json()["error"]["code"] == "invalid_token"
+
+
+def test_authorization_uses_database_business_and_role_not_jwt_claims(client, app):
+    user, business = create_user()
+    other_business = Business(
+        name="Other Business",
+        slug=f"other-business-{uuid.uuid4().hex}",
+    )
+    db.session.add(other_business)
+    db.session.commit()
+    token = issue_token(
+        user,
+        role="staff",
+        business_id=other_business.id,
+    )
+
+    response = client.get(
+        "/jwt-business-protected",
+        headers={"Authorization": f"Bearer {token}"},
+    )
+
+    assert response.status_code == 200
+    assert response.get_json() == {
+        "business_id": business.id,
+        "role": "owner",
+    }
+
+    user.role = "staff"
+    db.session.commit()
+    response = client.get(
+        "/jwt-business-manage-protected",
+        headers={"Authorization": f"Bearer {token}"},
+    )
+    assert response.status_code == 403
+    assert response.get_json()["error"]["code"] == "permission_denied"
 
 
 def test_legacy_token_without_token_version_is_rejected(client, app):

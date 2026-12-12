@@ -7,6 +7,15 @@ have products, services, or both; no exclusive `business_type` field is needed.
 Every new business-owned query should use
 `app.core.services.tenant_queries.tenant_select` with the authenticated user's
 identity and requested `business_id`.
+The persisted `business_capabilities` rows track `products` and `services`
+independently with `pending`, `enabled`, and `disabled` states. Disabling a
+capability must not delete its records.
+These rows currently record capability state; they do not enforce it. Future
+product operations must verify that the same business's `products` capability
+is `enabled`, and future service operations must verify that its `services`
+capability is `enabled`. `pending` and `disabled` states must not authorize
+capability-dependent operations. This is a prerequisite for future services and
+APIs, not behavior implemented by this model foundation.
 
 ## Services, staff, and history
 
@@ -21,9 +30,20 @@ not unique. `staff_services` is a composite-key association; it prevents
 duplicate assignments and the appointment foreign keys require an assigned
 staff member to provide the booked service.
 
+`StaffLocation` separately assigns a staff profile to a location for service
+delivery. `UserLocationAccess` grants a staff user access to application data
+at a location; it does not assign their staff profile there. Both relationships
+are tenant-scoped. The future booking service must check that a staff member has
+an active location assignment when creating a new location-based appointment.
+
 Appointments are not deleted through normal SQLAlchemy session or ORM bulk
 delete operations. Cancel, complete, mark no-show, or reschedule the existing
-record instead. Referenced services, staff, customers, and conversations are
+record instead. An appointment may optionally reference a same-business operating location.
+Existing appointments remain valid with no location, and deactivating a
+location or staff-location assignment does not delete appointment history.
+Recurring availability remains business-wide in this stage.
+
+Referenced services, staff, customers, conversations, and locations are
 restricted from hard deletion so their appointment references and snapshots
 remain intact. Direct SQL can bypass the ORM deletion guard.
 

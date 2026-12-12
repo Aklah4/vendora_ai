@@ -85,6 +85,15 @@ class Staff(db.Model):
         back_populates="staff",
         passive_deletes=True,
     )
+    location_assignments = relationship(
+        "StaffLocation",
+        primaryjoin=(
+            "and_(Staff.business_id == StaffLocation.business_id, "
+            "Staff.id == StaffLocation.staff_id)"
+        ),
+        foreign_keys="[StaffLocation.business_id, StaffLocation.staff_id]",
+        viewonly=True,
+    )
     appointments = db.relationship(
         "Appointment",
         primaryjoin=(

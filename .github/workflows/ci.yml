@@ -128,7 +128,7 @@ jobs:
           verify_database
           python -m flask --app run.py db upgrade head
           verify_database
-          python -c 'import os; from sqlalchemy import create_engine, text; engine=create_engine(os.environ["DATABASE_URL"]); connection=engine.connect(); database=connection.scalar(text("SELECT current_database()")); revision=connection.scalar(text("SELECT version_num FROM alembic_version")); connection.close(); engine.dispose(); assert database == "vendora_ci_test" and revision == "91e8e5c4d2a7", "Migration round-trip did not reach the expected CI database and Alembic head."'
+          python -c 'import os; from sqlalchemy import create_engine, text; engine=create_engine(os.environ["DATABASE_URL"]); connection=engine.connect(); database=connection.scalar(text("SELECT current_database()")); revision=connection.scalar(text("SELECT version_num FROM alembic_version")); connection.close(); engine.dispose(); assert database == "vendora_ci_test" and revision == "f4b3c9d2a617", "Migration round-trip did not reach the expected CI database and Alembic head."'
       - name: Run PostgreSQL integration tests
         run: python -m pytest -m postgresql
 

@@ -4,7 +4,7 @@ import unicodedata
 from sqlalchemy import select
 from sqlalchemy.exc import IntegrityError, SQLAlchemyError
 
-from app.core.models import Business, User
+from app.core.models import Business, BusinessCapability, User
 from app.extensions import db
 
 _SLUG_RETRIES = 5
@@ -63,6 +63,17 @@ def register_business_owner(*, business_name, first_name, last_name, email, pass
             )
             db.session.add(business)
             db.session.flush()
+
+            db.session.add_all(
+                [
+                    BusinessCapability(
+                        business_id=business.id,
+                        capability_key=capability_key,
+                        state="pending",
+                    )
+                    for capability_key in ("products", "services")
+                ]
+            )
 
             user = User(
                 business_id=business.id,

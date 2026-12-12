@@ -16,7 +16,11 @@ from app.core.models import (
     User,
 )
 from app.core.models.order import FinancialHistoryDeletionError
-from app.core.services.tenant_queries import TenantAccessDenied, tenant_select
+from app.core.services.tenant_queries import (
+    TenantAccessDenied,
+    load_business_context,
+    tenant_select,
+)
 from app.extensions import db
 
 
@@ -88,6 +92,12 @@ def test_tenant_select_filters_records_and_rejects_other_business(app):
     ).all()
 
     assert [product.id for product in products] == [product_a.id]
+    context = load_business_context(user_a.id)
+    assert context.business_id == business_a.id
+    assert [
+        product.id
+        for product in db.session.scalars(tenant_select(Product, context=context)).all()
+    ] == [product_a.id]
     with pytest.raises(TenantAccessDenied):
         tenant_select(
             Product,
