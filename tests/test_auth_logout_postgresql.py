@@ -43,7 +43,7 @@ def postgres_app_and_user(postgresql_test_url):
             revision = connection.execute(
                 text("SELECT version_num FROM alembic_version")
             ).scalar_one()
-            if revision != "91e8e5c4d2a7":
+            if revision != "f4b3c9d2a617":
                 pytest.fail(
                     "Apply the current Vendora migrations before integration tests."
                 )

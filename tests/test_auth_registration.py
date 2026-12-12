@@ -5,7 +5,7 @@ import pytest
 from sqlalchemy import select
 
 from app import create_app
-from app.core.models import Business, User
+from app.core.models import Business, BusinessCapability, User
 from app.core.services import business_registration
 from app.core.services.business_registration import register_business_owner
 from app.extensions import db
@@ -21,7 +21,11 @@ class TestConfig:
     CORS_ORIGINS = ()
 
 
-TABLES = (Business.__table__, User.__table__)
+TABLES = (
+    Business.__table__,
+    User.__table__,
+    BusinessCapability.__table__,
+)
 
 
 @pytest.fixture
@@ -92,6 +96,13 @@ def test_registration_creates_business_and_owner_without_exposing_credentials(cl
     assert business is not None
     assert business.slug == "example-store"
     assert user.business_id == business.id
+    assert {
+        capability.capability_key: capability.state
+        for capability in business.capabilities
+    } == {
+        "products": "pending",
+        "services": "pending",
+    }
 
 
 def test_registration_requires_json_object(client):

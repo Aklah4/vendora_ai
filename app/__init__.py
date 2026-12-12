@@ -3,11 +3,29 @@ from redis import Redis
 
 from app.core.config import Config, validate_production_config
 from app.core.services.authentication import AuthenticationPersistenceError
+from app.core.services.authorization import (
+    AuthorizationPersistenceError,
+    AuthorizationResourceNotFound,
+    PermissionDeniedError,
+)
+from app.core.services.business_locations import (
+    BusinessLocationConflictError,
+    BusinessLocationInactiveError,
+    BusinessLocationNotFoundError,
+    BusinessLocationPersistenceError,
+    BusinessLocationVersionConflictError,
+)
+from app.core.services.business_management import (
+    BusinessCapabilityUnavailable,
+    BusinessManagementPersistenceError,
+    BusinessManagementStateError,
+)
 from app.core.services.jwt_validation import (
     JWTValidationUnavailable,
     register_jwt_callbacks,
 )
 from app.core.services.token_revocation import RevocationStoreUnavailable
+from app.core.services.tenant_queries import TenantAccessDenied
 from app.extensions import bcrypt, cors, db, jwt, limiter, migrate
 
 
@@ -66,7 +84,9 @@ def create_app(config_class=Config):
     register_jwt_callbacks(jwt)
     bcrypt.init_app(app)
     limiter.init_app(app)
-    cors.init_app(app, origins=cors_origins, supports_credentials=True)
+    cors.init_app(
+        app, origins=cors_origins, supports_credentials=True, expose_headers=["ETag"]
+    )
 
     def handle_jwt_validation_unavailable(_error):
         app.logger.error("JWT validation dependency unavailable.")
@@ -95,6 +115,152 @@ def create_app(config_class=Config):
     app.register_error_handler(
         RevocationStoreUnavailable,
         handle_jwt_validation_unavailable,
+    )
+
+    def handle_permission_denied(_error):
+        return (
+            jsonify(
+                {
+                    "error": {
+                        "code": "permission_denied",
+                        "message": "You do not have permission to perform this action.",
+                    }
+                }
+            ),
+            403,
+        )
+
+    def handle_resource_not_found(_error):
+        return (
+            jsonify(
+                {
+                    "error": {
+                        "code": "not_found",
+                        "message": "Resource not found.",
+                    }
+                }
+            ),
+            404,
+        )
+
+    def handle_authorization_unavailable(_error):
+        app.logger.error("Authorization state could not be persisted.")
+        return (
+            jsonify(
+                {
+                    "error": {
+                        "code": "authorization_unavailable",
+                        "message": (
+                            "Authorization could not be verified. Please retry."
+                        ),
+                    }
+                }
+            ),
+            503,
+        )
+
+    app.register_error_handler(PermissionDeniedError, handle_permission_denied)
+    app.register_error_handler(AuthorizationResourceNotFound, handle_resource_not_found)
+    app.register_error_handler(TenantAccessDenied, handle_resource_not_found)
+    app.register_error_handler(
+        AuthorizationPersistenceError,
+        handle_authorization_unavailable,
+    )
+
+    def handle_business_conflict(_error):
+        return (
+            jsonify(
+                {
+                    "error": {
+                        "code": "business_conflict",
+                        "message": "The requested business change conflicts with existing state.",
+                    }
+                }
+            ),
+            409,
+        )
+
+    def handle_location_version_conflict(_error):
+        return (
+            jsonify(
+                {
+                    "error": {
+                        "code": "precondition_failed",
+                        "message": (
+                            "The location has changed. Retrieve its current "
+                            "version and retry."
+                        ),
+                    }
+                }
+            ),
+            412,
+        )
+
+    def handle_business_management_unavailable(_error):
+        app.logger.error("Business-management state could not be persisted.")
+        return (
+            jsonify(
+                {
+                    "error": {
+                        "code": "business_management_unavailable",
+                        "message": (
+                            "Business-management state could not be persisted. "
+                            "Please retry."
+                        ),
+                    }
+                }
+            ),
+            503,
+        )
+
+    def handle_capability_unavailable(error):
+        pending = error.state == "pending"
+        return (
+            jsonify(
+                {
+                    "error": {
+                        "code": (
+                            "capability_pending" if pending else "capability_disabled"
+                        ),
+                        "message": (
+                            "The required business capability has not been configured."
+                            if pending
+                            else "The required business capability is disabled."
+                        ),
+                    }
+                }
+            ),
+            409,
+        )
+
+    app.register_error_handler(BusinessLocationConflictError, handle_business_conflict)
+    app.register_error_handler(
+        BusinessLocationVersionConflictError,
+        handle_location_version_conflict,
+    )
+    app.register_error_handler(
+        BusinessLocationPersistenceError,
+        handle_business_management_unavailable,
+    )
+    app.register_error_handler(
+        BusinessLocationNotFoundError,
+        handle_resource_not_found,
+    )
+    app.register_error_handler(
+        BusinessLocationInactiveError,
+        handle_resource_not_found,
+    )
+    app.register_error_handler(
+        BusinessManagementPersistenceError,
+        handle_business_management_unavailable,
+    )
+    app.register_error_handler(
+        BusinessManagementStateError,
+        handle_business_management_unavailable,
+    )
+    app.register_error_handler(
+        BusinessCapabilityUnavailable,
+        handle_capability_unavailable,
     )
 
     from app.api.routes import register_blueprints

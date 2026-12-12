@@ -14,16 +14,19 @@ from app.core.models import (
     AppointmentHistoryDeletionError,
     AvailabilityException,
     Business,
+    BusinessLocation,
     BusinessHours,
     Customer,
     Service,
     Staff,
+    StaffLocation,
     StaffAvailability,
     User,
     local_schedule_datetime_to_utc,
     staff_services,
 )
 from app.core.services.tenant_queries import TenantAccessDenied, tenant_select
+from app.core.services.business_locations import deactivate_business_location
 from app.extensions import db
 
 
@@ -39,10 +42,12 @@ class TestConfig:
 
 TABLES = (
     Business.__table__,
+    BusinessLocation.__table__,
     User.__table__,
     Customer.__table__,
     Service.__table__,
     Staff.__table__,
+    StaffLocation.__table__,
     staff_services,
     BusinessHours.__table__,
     StaffAvailability.__table__,
@@ -324,6 +329,7 @@ def test_appointment_snapshots_transitions_and_retention(app):
     db.session.add(appointment)
     db.session.commit()
 
+    assert appointment.location_id is None
     assert appointment.customer_name_snapshot == "Taylor Client"
     assert appointment.service_name_snapshot == "Consultation"
     assert appointment.service_price_snapshot == Decimal("45.00")
@@ -372,6 +378,91 @@ def test_appointment_snapshots_transitions_and_retention(app):
     db.session.rollback()
     with pytest.raises(AppointmentHistoryDeletionError):
         db.session.execute(delete(Appointment))
+
+
+def test_appointment_locations_are_optional_tenant_scoped_and_historical(app):
+    business_a = make_business("Business A", "business-a")
+    business_b = make_business("Business B", "business-b")
+    service_a = make_service(business_a)
+    staff_a = make_staff(business_a)
+    location_a = BusinessLocation(
+        business=business_a,
+        slug="main",
+        name="Main location",
+        timezone=business_a.timezone,
+        is_default=True,
+    )
+    location_b = BusinessLocation(
+        business=business_b,
+        slug="main",
+        name="Main location",
+        timezone=business_b.timezone,
+        is_default=True,
+    )
+    staff_a.services.append(service_a)
+    db.session.add_all([business_a, business_b, service_a, staff_a])
+    db.session.flush()
+
+    assignment = StaffLocation(
+        business_id=business_a.id,
+        staff_id=staff_a.id,
+        location_id=location_a.id,
+    )
+    appointment = Appointment(
+        business=business_a,
+        service=service_a,
+        staff=staff_a,
+        location=location_a,
+        appointment_number="APT-LOCATION",
+        customer_name_snapshot="Guest",
+        start_at=datetime(2026, 2, 1, 13, tzinfo=UTC),
+        end_at=datetime(2026, 2, 1, 14, tzinfo=UTC),
+        booking_source="dashboard",
+    )
+    db.session.add_all([assignment, appointment])
+    db.session.commit()
+
+    assert appointment.location_id == location_a.id
+    assert appointment.location.id == location_a.id
+    assignment.is_active = False
+    db.session.commit()
+    assert db.session.get(Appointment, appointment.id) is not None
+    assert (
+        db.session.get(
+            StaffLocation,
+            (business_a.id, staff_a.id, location_a.id),
+        ).is_active
+        is False
+    )
+    deactivate_business_location(
+        business_id=business_a.id,
+        location_id=location_a.id,
+    )
+    db.session.commit()
+    assert db.session.get(Appointment, appointment.id) is not None
+    assert (
+        db.session.get(
+            StaffLocation,
+            (business_a.id, staff_a.id, location_a.id),
+        )
+        is not None
+    )
+
+    cross_tenant_appointment = Appointment(
+        business=business_a,
+        service=service_a,
+        staff=staff_a,
+        location=location_b,
+        appointment_number="APT-CROSS-LOCATION",
+        customer_name_snapshot="Guest",
+        start_at=datetime(2026, 2, 2, 13, tzinfo=UTC),
+        end_at=datetime(2026, 2, 2, 14, tzinfo=UTC),
+        booking_source="dashboard",
+    )
+    db.session.add(cross_tenant_appointment)
+    with pytest.raises(IntegrityError):
+        db.session.flush()
+    db.session.rollback()
 
 
 def test_persisted_appointment_service_cannot_be_changed(app):

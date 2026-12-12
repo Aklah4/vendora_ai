@@ -2,7 +2,7 @@ import uuid
 from datetime import datetime, UTC
 
 from sqlalchemy import CheckConstraint, Index, UniqueConstraint, text
-from sqlalchemy.orm import validates
+from sqlalchemy.orm import relationship, validates
 
 from app.extensions import bcrypt, db
 
@@ -74,6 +74,15 @@ class User(db.Model):
         foreign_keys="[Conversation.assigned_user_id]",
         back_populates="assigned_user",
         passive_deletes=True,
+    )
+    location_accesses = relationship(
+        "UserLocationAccess",
+        primaryjoin=(
+            "and_(User.business_id == UserLocationAccess.business_id, "
+            "User.id == UserLocationAccess.user_id)"
+        ),
+        foreign_keys=("[UserLocationAccess.business_id, UserLocationAccess.user_id]"),
+        viewonly=True,
     )
 
     @validates("email")

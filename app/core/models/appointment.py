@@ -84,6 +84,12 @@ class Appointment(db.Model):
             name="fk_appointments_business_conversation",
         ),
         ForeignKeyConstraint(
+            ["business_id", "location_id"],
+            ["business_locations.business_id", "business_locations.id"],
+            ondelete="RESTRICT",
+            name="fk_appointments_business_location",
+        ),
+        ForeignKeyConstraint(
             ["business_id", "staff_id", "service_id"],
             [
                 "staff_services.business_id",
@@ -164,6 +170,11 @@ class Appointment(db.Model):
             "business_id",
             "conversation_id",
         ),
+        Index(
+            "ix_appointments_business_location",
+            "business_id",
+            "location_id",
+        ),
         ExcludeConstraint(
             ("business_id", "="),
             ("staff_id", "="),
@@ -189,6 +200,7 @@ class Appointment(db.Model):
     customer_id = db.Column(db.String(36), nullable=True)
     service_id = db.Column(db.String(36), nullable=False)
     staff_id = db.Column(db.String(36), nullable=True)
+    location_id = db.Column(db.String(36), nullable=True)
     conversation_id = db.Column(db.String(36), nullable=True)
     appointment_number = db.Column(db.String(50), nullable=False)
     customer_name_snapshot = db.Column(db.String(200), nullable=False)
@@ -261,6 +273,14 @@ class Appointment(db.Model):
         ),
         foreign_keys="[Appointment.staff_id]",
         back_populates="appointments",
+    )
+    location = db.relationship(
+        "BusinessLocation",
+        primaryjoin=(
+            "and_(Appointment.business_id == BusinessLocation.business_id, "
+            "Appointment.location_id == BusinessLocation.id)"
+        ),
+        foreign_keys="[Appointment.location_id]",
     )
     conversation = db.relationship(
         "Conversation",

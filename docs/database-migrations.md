@@ -38,10 +38,11 @@ initialization script.
 ## SQLAlchemy client-side defaults
 
 The ORM's non-nullable column defaults use SQLAlchemy's `default=` or
-`onupdate=` behavior; they are not PostgreSQL `server_default` expressions.
-No non-nullable columns in the current model metadata define server defaults.
-These values are supplied when SQLAlchemy issues ORM/Core statements; direct
-SQL writers must provide required values themselves.
+`onupdate=` behavior; they are generally not PostgreSQL `server_default`
+expressions. The non-nullable `users.token_version` column is an exception: it
+also has a server default of zero.
+SQLAlchemy supplies client-side defaults in ORM/Core statements; direct SQL
+writers must supply required values unless the database has a server default.
 
 Mapped model `id` columns use Python UUID generation where present
 (`staff_services` uses its composite primary key). The models' declared
@@ -51,7 +52,11 @@ conversations is also generated in Python.
 
 Other non-nullable defaults, grouped by table:
 
-- `businesses`: `timezone="UTC"`, `currency="CAD"`, `status="active"`.
+- `businesses`: `timezone="UTC"`, `currency="CAD"`, `status="active"`;
+  `capabilities_configured_at` is nullable.
+- `business_capabilities`: `state="pending"`.
+- `business_locations`: `status="active"`, `is_default=False`, and `version=1`.
+- `user_location_access` and `staff_locations`: `is_active=True`.
 - `agents`: `personality="helpful"`,
   `greeting_message="Hello! How can I help you?"`,
   `fallback_message="I could not find an answer to that. Let me connect you with someone."`,
@@ -76,9 +81,37 @@ Other non-nullable defaults, grouped by table:
 - `appointments`: zero before/after buffers, `requires_staff_snapshot=True`,
   `status="pending"`, and `booking_source="other"`.
 
-These are application/ORM defaults, not database guarantees. Do not add
-`server_default` clauses to a migration unless the model behavior and the
-intended direct-SQL behavior are deliberately changed together.
+Except for the noted `users.token_version` server default, these are
+application/ORM defaults, not database guarantees. Do not add `server_default`
+clauses to a migration unless the model behavior and the intended direct-SQL
+behavior are deliberately changed together.
+
+The business foundation migration adds capability and location tables, nullable
+Business profile/configuration fields, and a nullable appointment location
+reference. Existing businesses receive `products` and `services` capability
+rows: a capability with existing records is enabled; otherwise it remains
+pending. No physical locations or location assignments are inferred. Its
+downgrade refuses to proceed if capability/location data or new Business
+profile values would be discarded. It requires a READ COMMITTED transaction
+and locks the guarded tables before checking for data.
+
+The location-integrity migration follows the business foundation migration.
+It restricts hard deletion of locations with user-access or staff-assignment
+rows and enforces canonical location slugs in PostgreSQL. Before upgrading,
+resolve any reported noncanonical existing slugs explicitly; the migration
+does not rename location records. Its downgrade refuses to restore cascading
+location deletion while location assignments or access grants exist.
+It also requires READ COMMITTED and locks the relevant tables before checking.
+Schedule these downgrades during a maintenance window: their locks can wait for
+active transactions and block concurrent writes.
+
+The location-access audit migration records grants and revocations. Its
+successor installs a PostgreSQL trigger preventing updates, deletes, and
+truncation of audit events. Downgrading either revision is refused while audit
+events remain. The application database role should not own the audit table
+or have permission to change its trigger. Both audit downgrades require a
+READ COMMITTED transaction and lock the audit table before checking for events;
+they may wait for active audit writers to finish.
 
 ## Apply locally and roll back
 
@@ -107,3 +140,14 @@ with the same PostgreSQL major version and required extensions, assess locks and
 table-rewrite costs, and take a verified backup. Deploy with a role that has
 only the required privileges. Do not apply a migration to production solely
 because autogeneration completed successfully.
+
+For data-dependent migrations, estimate affected row counts and table sizes
+from production statistics, and verify that the indexes used by backfills and
+foreign-key lookups exist. Run the migration against a representative staging
+copy and record backfill duration, constraint-validation time, lock waits,
+blocked writes, long-running transactions, and replication lag. Review
+statement order and generated SQL, including when indexes are created relative
+to foreign keys. For PostgreSQL constraint changes, measure the actual
+validation and lock impact on staging rather than assuming nullable columns or
+currently empty relationships make the operation scan-free. Set a deployment
+window and recovery plan based on those measurements.

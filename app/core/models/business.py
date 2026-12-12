@@ -14,12 +14,23 @@ class Business(db.Model):
     )
     name = db.Column(db.String(150), nullable=False)
     slug = db.Column(db.String(180), nullable=False, unique=True)
+    description = db.Column(db.Text, nullable=True)
     email = db.Column(db.String(255), nullable=True)
     phone = db.Column(db.String(30), nullable=True)
     website = db.Column(db.String(255), nullable=True)
+    mailing_address_line1 = db.Column(db.String(255), nullable=True)
+    mailing_address_line2 = db.Column(db.String(255), nullable=True)
+    mailing_city = db.Column(db.String(100), nullable=True)
+    mailing_region = db.Column(db.String(100), nullable=True)
+    mailing_postal_code = db.Column(db.String(30), nullable=True)
+    mailing_country_code = db.Column(db.String(2), nullable=True)
     timezone = db.Column(db.String(50), nullable=False, default="UTC")
     currency = db.Column(db.String(3), nullable=False, default="CAD")
     status = db.Column(db.String(20), nullable=False, default="active")
+    capabilities_configured_at = db.Column(
+        db.DateTime(timezone=True),
+        nullable=True,
+    )
     created_at = db.Column(
         db.DateTime(timezone=True),
         nullable=False,
@@ -36,6 +47,18 @@ class Business(db.Model):
         "User",
         back_populates="business",
         cascade="all, delete-orphan",
+        passive_deletes=True,
+    )
+    capabilities = db.relationship(
+        "BusinessCapability",
+        back_populates="business",
+        cascade="all, delete-orphan",
+        passive_deletes=True,
+    )
+    locations = db.relationship(
+        "BusinessLocation",
+        back_populates="business",
+        cascade="all, delete",
         passive_deletes=True,
     )
     agents = db.relationship(
